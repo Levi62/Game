@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Medieval Battle Royale</title>
+<style>
+  body { margin:0; overflow:hidden; background:#111; color:white; font-family:sans-serif; }
+  #ui { position:absolute; top:10px; left:10px; }
+  #menu {
+    position:absolute;
+    top:50%; left:50%;
+    transform:translate(-50%,-50%);
+    text-align:center;
+    display:none;
+  }
+  button {
+    padding:10px 20px;
+    font-size:16px;
+    cursor:pointer;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="ui"></div>
+
+<div id="menu">
+  <h1 id="result"></h1>
+  <p id="scoreText"></p>
+  <button onclick="respawn()">Respawn</button>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const ui = document.getElementById("ui");
+const menu = document.getElementById("menu");
+const resultText = document.getElementById("result");
+const scoreText = document.getElementById("scoreText");
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let keys = {};
+let mouse = {x:0,y:0,down:false};
+
+document.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
+document.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+document.addEventListener("mousemove", e => {
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+});
+document.addEventListener("mousedown", ()=>mouse.down=true);
+document.addEventListener("mouseup", ()=>mouse.down=false);
+
+// Game state
+let player, bots, bullets, safeRadius, score, alive;
+let highScore = localStorage.getItem("highScore") || 0;
+
+function init(){
+  player = {
+    x: canvas.width/2,
+    y: canvas.height/2,
+    hp: 100,
+    speed: 3,
+    kills: 0
+  };
+
+  bots = [];
+  for(let i=0;i<15;i++){
+    bots.push({
+      x: Math.random()*canvas.width,
+      y: Math.random()*canvas.height,
+      hp: 50
+    });
+  }
+
+  bullets = [];
+  safeRadius = Math.min(canvas.width, canvas.height)/2;
+  score = 0;
+  alive = true;
+
+  menu.style.display = "none";
+}
+
+init();
+
+function shoot(){
+  const angle = Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  bullets.push({
+    x: player.x,
+    y: player.y,
+    dx: Math.cos(angle)*6,
+    dy: Math.sin(angle)*6,
+    owner: "player"
+  });
+}
+
+setInterval(()=>{
+  if(mouse.down && alive) shoot();
+}, 200);
+
+// Bot shooting
+setInterval(()=>{
+  if(!alive) return;
+  bots.forEach(bot=>{
+    const angle = Math.atan2(player.y-bot.y, player.x-bot.x);
+    bullets.push({
+      x: bot.x,
+      y: bot.y,
+      dx: Math.cos(angle)*3,
+      dy: Math.sin(angle)*3,
+      owner: "bot"
+    });
+  });
+}, 1000);
+
+function update(){
+  if(!alive) return;
+
+  score += 0.05;
+
+  // Player movement
+  if(keys["w"]) player.y -= player.speed;
+  if(keys["s"]) player.y += player.speed;
+  if(keys["a"]) player.x -= player.speed;
+  if(keys["d"]) player.x += player.speed;
+
+  // Arena shrink
+  safeRadius -= 0.02;
+
+  // Move bullets
+  bullets.forEach(b=>{
+    b.x += b.dx;
+    b.y += b.dy;
+  });
+
+  // Bullet collisions
+  bullets = bullets.filter(b=>{
+    if(b.owner==="bot" && dist(b,player)<10){
+      player.hp -= 5;
+      return false;
+    }
+
+    for(let bot of bots){
+      if(b.owner==="player" && dist(b,bot)<10){
+        bot.hp -= 10;
+        if(bot.hp <= 0){
+          player.kills++;
+          score += 50;
+        }
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  bots = bots.filter(b=>b.hp>0);
+
+  // ✅ Improved Bot Movement (NO STACKING)
+  bots.forEach((bot, i) => {
+    let moveX = 0;
+    let moveY = 0;
+
+    // Move toward player
+    let angle = Math.atan2(player.y - bot.y, player.x - bot.x);
+    moveX += Math.cos(angle);
+    moveY += Math.sin(angle);
+
+    // Separation force
+    let avoidX = 0;
+    let avoidY = 0;
+    let minDist = 30;
+
+    bots.forEach((other, j) => {
+      if (i === j) return;
+
+      let dx = bot.x - other.x;
+      let dy = bot.y - other.y;
+      let d = Math.hypot(dx, dy);
+
+      if (d < minDist && d > 0) {
+        avoidX += dx / d;
+        avoidY += dy / d;
+      }
+    });
+
+    let speed = 1.5;
+
+    bot.x += (moveX + avoidX * 1.5) * speed;
+    bot.y += (moveY + avoidY * 1.5) * speed;
+  });
+
+  // Arena damage
+  function outside(x,y){
+    return dist({x,y},{x:canvas.width/2,y:canvas.height/2}) > safeRadius;
+  }
+
+  if(outside(player.x,player.y)) player.hp -= 0.2;
+  bots.forEach(bot=>{
+    if(outside(bot.x,bot.y)) bot.hp -= 0.2;
+  });
+
+  // End conditions
+  if(player.hp <= 0){
+    endGame("You Died 💀");
+  }
+
+  if(bots.length === 0){
+    endGame("Victory 👑");
+  }
+}
+
+function endGame(text){
+  alive = false;
+
+  if(score > highScore){
+    highScore = Math.floor(score);
+    localStorage.setItem("highScore", highScore);
+  }
+
+  resultText.innerText = text;
+  scoreText.innerHTML = `
+    Score: ${Math.floor(score)}<br>
+    High Score: ${highScore}<br>
+    Kills: ${player.kills}
+  `;
+
+  menu.style.display = "block";
+}
+
+function respawn(){
+  init();
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // Arena
+  ctx.beginPath();
+  ctx.arc(canvas.width/2, canvas.height/2, safeRadius, 0, Math.PI*2);
+  ctx.strokeStyle = "red";
+  ctx.stroke();
+
+  // Player
+  ctx.font = "20px serif";
+  ctx.fillText("🛡️", player.x-10, player.y+10);
+
+  // Bots
+  bots.forEach(bot=>{
+    ctx.fillText("⚔️", bot.x-10, bot.y+10);
+  });
+
+  // Bullets
+  bullets.forEach(b=>{
+    ctx.fillText("🏹", b.x-5, b.y+5);
+  });
+
+  ui.innerHTML = `
+    HP: ${Math.floor(player.hp)}<br>
+    Enemies: ${bots.length}<br>
+    Score: ${Math.floor(score)}<br>
+    High Score: ${highScore}
+  `;
+}
+
+function dist(a,b){
+  return Math.hypot(a.x-b.x, a.y-b.y);
+}
+
+function loop(){
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
